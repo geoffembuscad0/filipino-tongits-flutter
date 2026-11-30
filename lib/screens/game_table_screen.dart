@@ -10,6 +10,7 @@ import 'package:flutter_tongits_offline/game/cpu_turn_controller.dart';
 import 'package:flutter_tongits_offline/game/game_state.dart';
 import 'package:flutter_tongits_offline/game/meld_rules.dart';
 import 'package:flutter_tongits_offline/game/tongits_table_game.dart';
+import 'package:flutter_tongits_offline/widgets/playing_card_view.dart';
 
 const _gold = Color(0xFFD9AD55);
 const _lightGold = Color(0xFFF1D58A);
@@ -60,7 +61,7 @@ class _GameTableScreenState extends State<GameTableScreen> {
       game: _game,
       selected: _selected,
       onStockTap: _onStockTap,
-      onDiscardTap: _onDiscardTap,
+      onDiscardTap: _showDiscardHistory,
       onHandCardTap: _toggleCard,
       onMeldTap: _onMeldTap,
     );
@@ -138,6 +139,181 @@ class _GameTableScreenState extends State<GameTableScreen> {
     } else if (_humanActing) {
       _discardSelected();
     }
+  }
+
+  void _showDiscardHistory() {
+    if (_game.discardPile.isEmpty) {
+      _say('There are no discarded cards yet.');
+      return;
+    }
+
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            final discardedCards = List<CardId>.from(_game.discardPile);
+            final topCard = discardedCards.isNotEmpty
+                ? discardedCards.last
+                : null;
+
+            final canTakeTopCard =
+                _humanDrawing && _game.canDrawFromDiscard;
+
+            void takeTopCard() {
+              if (!canTakeTopCard || topCard == null) {
+                _say(
+                  'You can only take the top discard if you can use it right away.',
+                );
+                return;
+              }
+
+              final card = _game.drawFromDiscard();
+
+              Navigator.of(dialogContext).pop();
+
+              _selected
+                ..clear()
+                ..addAll(_suggestedMeldWith(card));
+
+              _say('You took ${PlayingCard(card)} - meld it or lay it off');
+              _afterChange();
+            }
+
+            return Dialog(
+              backgroundColor: const Color(0xFF12392E),
+              insetPadding: const EdgeInsets.all(16),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: 620,
+                  maxHeight: MediaQuery.of(context).size.height * 0.82,
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Row(
+                        children: [
+                          const Expanded(
+                            child: Text(
+                              'DISCARDED CARDS',
+                              style: TextStyle(
+                                color: _lightGold,
+                                fontSize: 17,
+                                fontWeight: FontWeight.bold,
+                                letterSpacing: 1,
+                              ),
+                            ),
+                          ),
+                          Text(
+                            '${discardedCards.length} cards',
+                            style: const TextStyle(
+                              color: Colors.white70,
+                              fontSize: 12,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          IconButton(
+                            tooltip: 'Close',
+                            onPressed: () =>
+                                Navigator.of(dialogContext).pop(),
+                            icon: const Icon(
+                              Icons.close,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const Divider(color: Colors.white24),
+                      if (canTakeTopCard)
+                        const Padding(
+                          padding: EdgeInsets.only(bottom: 10),
+                          child: Text(
+                            'Tap the latest discarded card to take it.',
+                            style: TextStyle(
+                              color: _lightGold,
+                              fontSize: 12,
+                            ),
+                          ),
+                        )
+                      else
+                        const Padding(
+                          padding: EdgeInsets.only(bottom: 10),
+                          child: Text(
+                            'History is shown from oldest to newest. '
+                            'Only the latest card can be taken.',
+                            style: TextStyle(
+                              color: Colors.white70,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
+                      Expanded(
+                        child: GridView.builder(
+                          shrinkWrap: true,
+                          itemCount: discardedCards.length,
+                          gridDelegate:
+                              const SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: 5,
+                            crossAxisSpacing: 8,
+                            mainAxisSpacing: 8,
+                            childAspectRatio: 0.68,
+                          ),
+                          itemBuilder: (context, index) {
+                            final card = discardedCards[index];
+                            final isTopCard = card == topCard;
+
+                            return Column(
+                              children: [
+                                Expanded(
+                                  child: PlayingCardView(
+                                    cardId: card,
+                                    width: double.infinity,
+                                    height: double.infinity,
+                                    isSelected: isTopCard && canTakeTopCard,
+                                    onTap: isTopCard && canTakeTopCard
+                                        ? takeTopCard
+                                        : null,
+                                  ),
+                                ),
+                                const SizedBox(height: 3),
+                                if (isTopCard)
+                                  const Text(
+                                    'LATEST',
+                                    style: TextStyle(
+                                      color: _lightGold,
+                                      fontSize: 9,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                              ],
+                            );
+                          },
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton.icon(
+                          onPressed: () =>
+                              Navigator.of(dialogContext).pop(),
+                          icon: const Icon(Icons.close),
+                          label: const Text('CLOSE'),
+                          style: TextButton.styleFrom(
+                            foregroundColor: _lightGold,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
   }
 
   Set<CardId> _suggestedMeldWith(CardId card) {
@@ -652,45 +828,97 @@ class _ActionPanel extends StatelessWidget {
   final VoidCallback? onCallDraw;
   final VoidCallback onSort;
 
+  Widget _actionButton({
+    required String label,
+    required VoidCallback? onPressed,
+    required Color backgroundColor,
+    Color foregroundColor = Colors.white,
+  }) {
+    return SizedBox(
+      width: 88,
+      height: 56,
+      child: FilledButton(
+        onPressed: onPressed,
+        style: FilledButton.styleFrom(
+          backgroundColor: backgroundColor,
+          foregroundColor: foregroundColor,
+          disabledBackgroundColor: backgroundColor.withValues(alpha: 0.35),
+          disabledForegroundColor: Colors.white38,
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: const BorderSide(
+              color: Colors.white24,
+              width: 1,
+            ),
+          ),
+          textStyle: const TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.bold,
+            letterSpacing: 0.5,
+          ),
+        ),
+        child: Text(
+          label,
+          textAlign: TextAlign.center,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final style = FilledButton.styleFrom(
-      minimumSize: const Size(96, 30),
-      padding: const EdgeInsets.symmetric(horizontal: 10),
-      visualDensity: VisualDensity.compact,
-      textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
-    );
+    return SizedBox(
+      width: 190,
+      height: 176,
+      child: Stack(
+        children: [
+          // TOP - MELD
+          Positioned(
+            top: 0,
+            left: 51,
+            child: _actionButton(
+              label: 'MELD',
+              onPressed: onMeld,
+              backgroundColor: _gold,
+              foregroundColor: const Color(0xFF17382D),
+            ),
+          ),
 
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        FilledButton(
-          style: style.copyWith(
-            backgroundColor: const WidgetStatePropertyAll(_gold),
-            foregroundColor: const WidgetStatePropertyAll(Color(0xFF17382D)),
+          // LEFT - SORT
+          Positioned(
+            top: 60,
+            left: 0,
+            child: _actionButton(
+              label: 'SORT',
+              onPressed: onSort,
+              backgroundColor: const Color(0xFF526B5D),
+            ),
           ),
-          onPressed: onMeld,
-          child: const Text('MELD'),
-        ),
-        const SizedBox(height: 4),
-        FilledButton(
-          style: style.copyWith(
-            backgroundColor: const WidgetStatePropertyAll(Color(0xFF8E2A2A)),
+
+          // RIGHT - DISCARD
+          Positioned(
+            top: 60,
+            right: 0,
+            child: _actionButton(
+              label: 'DISCARD',
+              onPressed: onDiscard,
+              backgroundColor: const Color(0xFF8E2A2A),
+            ),
           ),
-          onPressed: onDiscard,
-          child: const Text('DISCARD'),
-        ),
-        const SizedBox(height: 4),
-        FilledButton(
-          style: style.copyWith(
-            backgroundColor: const WidgetStatePropertyAll(Color(0xFF2F5D8A)),
+
+          // BOTTOM - CALL DRAW
+          Positioned(
+            bottom: 0,
+            left: 51,
+            child: _actionButton(
+              label: 'CALL DRAW',
+              onPressed: onCallDraw,
+              backgroundColor: const Color(0xFF2F5D8A),
+            ),
           ),
-          onPressed: onCallDraw,
-          child: const Text('CALL DRAW'),
-        ),
-        const SizedBox(height: 4),
-        FilledButton.tonal(style: style, onPressed: onSort, child: const Text('SORT')),
-      ],
+        ],
+      ),
     );
   }
 }
